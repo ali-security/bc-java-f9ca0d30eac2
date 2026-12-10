@@ -1,0 +1,56 @@
+// Seal CI init script, shared by .travis.yml (tests) and .github/workflows/seal-build.yml (jar).
+// - Turns off the non-test gates (error-prone, checkstyle, nohttp, jacoco, javadoc): none of them
+//   executes code and nothing shipped depends on them.
+// - Caps test fork parallelism at 2 (core/pkix/util declare up to 8 forks x 1536m heaps; the CI VMs
+//   have 2 vCPUs / ~7.5 GB).
+// - -PsealTestJdk=N launches the Test tasks on the JDK N toolchain (BC_JDK8 etc., see gradle.properties),
+//   so the upstream Travis JDK (openjdk8) still runs the suites while Gradle itself needs JDK 21
+//   (prov compiles a java21 source set).
+// - Keeps test stdout out of the log (Travis kills jobs over 4MB), prints every test result, a
+//   per-task TEST SUMMARY line and the list of skipped tests with their task.
+allprojects { p ->
+    p.tasks.matching { t ->
+        t.name.startsWith('checkstyle') || t.name.startsWith('nohttp') || t.name.startsWith('jacoco') ||
+            t.name == 'javadoc' || t.name == 'javadocJar'
+    }.configureEach { enabled = false }
+
+    p.afterEvaluate {
+        // registered after the errorprone plugin's own configureEach, so its extension exists here
+        p.tasks.withType(JavaCompile).configureEach { c ->
+            def ep = c.options.extensions.findByName('errorprone')
+            if (ep != null) {
+                ep.enabled = false
+            }
+        }
+        p.tasks.withType(Test).configureEach { t ->
+            def jc = t.extensions.findByName('jacoco')
+            if (jc != null) {
+                jc.enabled = false
+            }
+            t.maxParallelForks = 2
+            if (p.hasProperty('sealTestJdk')) {
+                def svc = p.extensions.getByType(org.gradle.jvm.toolchain.JavaToolchainService)
+                t.javaLauncher = svc.launcherFor {
+                    languageVersion = org.gradle.jvm.toolchain.JavaLanguageVersion.of(p.property('sealTestJdk') as int)
+                }
+            }
+            t.testLogging {
+                showStandardStreams = false
+                events 'passed', 'skipped', 'failed'
+                exceptionFormat 'full'
+            }
+            def skipped = []
+            t.afterTest { desc, result ->
+                if (result.resultType == TestResult.ResultType.SKIPPED) {
+                    skipped << "${desc.className}.${desc.name}"
+                }
+            }
+            t.afterSuite { desc, result ->
+                if (desc.parent == null) {
+                    println("TEST SUMMARY ${t.path} (JVM ${t.javaLauncher.get().metadata.languageVersion}): ${result.resultType} (${result.testCount} tests, ${result.successfulTestCount} passed, ${result.failedTestCount} failed, ${result.skippedTestCount} skipped)")
+                    skipped.each { s -> println("SKIPPED ${t.path}: ${s} (marked skipped/ignored in the test source)") }
+                }
+            }
+        }
+    }
+}

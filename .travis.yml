@@ -1,3 +1,25 @@
 language: java
-jdk:
-  - openjdk8
+dist: jammy
+
+env:
+  global:
+    - BC_JDK8=$HOME/jdk8u402-b06
+    - SEAL_JDK21=$HOME/jdk-21.0.2+13
+  jobs:
+    - SEAL_TASKS=":util:jar :util:test :pkix:test" SEAL_TEST_JDK=8
+    - SEAL_TASKS=":util:test :pkix:test" SEAL_TEST_JDK=21
+    - SEAL_TASKS=":core:test -PexcludeTests=org.bouncycastle.pqc.*" SEAL_TEST_JDK=21
+
+before_install:
+  - curl -fsSL https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u402-b06/OpenJDK8U-jdk_x64_linux_hotspot_8u402b06.tar.gz | tar xz -C $HOME
+  - curl -fsSL https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.2%2B13/OpenJDK21U-jdk_x64_linux_hotspot_21.0.2_13.tar.gz | tar xz -C $HOME
+  - curl -fsSL https://codeload.github.com/bcgit/bc-test-data/tar.gz/refs/tags/r1rv80 | tar xz -C $TRAVIS_BUILD_DIR/..
+  - mv $TRAVIS_BUILD_DIR/../bc-test-data-r1rv80 $TRAVIS_BUILD_DIR/../bc-test-data
+  - export JAVA_HOME=$SEAL_JDK21
+  - export PATH=$JAVA_HOME/bin:$PATH
+  - java -version
+
+install: true
+
+script:
+  - set -f; ./gradlew --no-daemon --console=plain -s --init-script ci/seal-init.gradle -PsealTestJdk=$SEAL_TEST_JDK $SEAL_TASKS
